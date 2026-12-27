@@ -1,0 +1,50 @@
+name: Fingerprint CrowLLM
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model ID to check (e.g. claude-haiku-5-5)
+        required: true
+        default: claude-haiku-5-5
+      mode:
+        description: cuts (output tokenizer) or identify (full check)
+        required: true
+        default: cuts
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  fpx:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run fpx
+        run: |
+          mkdir -p results
+          if [ "${{ inputs.mode }}" = "cuts" ]; then
+            python3 fpx.py cuts boundary_references.json "${{ inputs.model }}" --base https://crowllm.com/v1 --key-env CROWLLM_KEY | tee results/output.txt
+          else
+            python3 fpx.py identify references.json "${{ inputs.model }}" --base https://crowllm.com/v1 --key-env CROWLLM_KEY | tee results/output.txt
+          fi
+        env:
+          CROWLLM_KEY: ${{ secrets.CROWLLM_KEY }}
+
+      - name: Attest the result
+        id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: results/output.txt
+
+      - name: Publish release
+        run: |
+          cp "${{ steps.attest.outputs.bundle-path }}" attestation.jsonl
+          gh release create "fpx-${{ github.run_id }}" results/output.txt attestation.jsonl \
+            --title "fpx ${{ inputs.mode }}: ${{ inputs.model }}" \
+            --notes-file results/output.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
